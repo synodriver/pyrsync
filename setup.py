@@ -3,7 +3,6 @@ import glob
 import os
 import platform
 import re
-import shutil
 import sys
 import sysconfig
 from collections import defaultdict
@@ -56,6 +55,18 @@ def has_option(name: str) -> bool:
 
 
 class build_ext_compiler_check(build_ext):
+    def run(self):
+        if use_lib:
+            for filename in (link_library, runtime_library):
+                if not os.path.isfile(filename):
+                    raise FileNotFoundError("--use-lib requires " + filename)
+        super().run()
+        if use_lib:
+            for ext in self.extensions:
+                directory = os.path.dirname(self.get_ext_fullpath(ext.name))
+                for filename in glob.glob(runtime_lib_pattern):
+                    self.copy_file(filename, directory)
+
     def build_extensions(self):
         compiler = self.compiler.compiler_type
         compile_args = BUILD_ARGS[compiler]
@@ -68,26 +79,28 @@ class build_ext_compiler_check(build_ext):
 
 c_src = ["pyrsync/backends/cython/_rsync.pyx"]
 include_dirs = ["./dep/src", "./dep/src/blake2"]
-libraries = []
 extra_objects = []
 
-if has_option("--use-lib"):
-    libraries.append("rsync")
+use_lib: bool = has_option("--use-lib")
+if use_lib:
     if uname.system == "Windows":
-        extra_objects.append(r"./dep/Release/rsync.lib")
-        for file in glob.glob("./dep/Release/*.dll"):
-            shutil.copy(file, "./pyrsync/backends/cython")
+        link_library = "./dep/Release/rsync.lib"
+        runtime_library = "./dep/Release/rsync.dll"
+        runtime_lib_pattern = "./dep/Release/*.dll"
+    elif uname.system == "Darwin":
+        link_library = runtime_library = "./dep/librsync.dylib"
+        runtime_lib_pattern = "./dep/*.dylib"
     else:
-        extra_objects.append(r"./dep/librsync.so")
-        for file in glob.glob("./dep/*.so*"):
-            shutil.copy(file, "./pyrsync/backends/cython")
+        link_library = runtime_library = "./dep/librsync.so"
+        runtime_lib_pattern = "./dep/*.so*"
+    extra_objects.append(link_library)
 else:
     for root, dirs, files in os.walk("./dep/src"):
         for file in files:
             if file.endswith(".c") and "rdiff" not in file:
                 c_src.append(os.path.join(root, file))
 
-defined_macros = [("rsync_EXPORTS", None)]
+defined_macros = [] if use_lib else [("rsync_EXPORTS", None)]
 if sysconfig.get_config_var("Py_GIL_DISABLED"):
     print("build nogil")
     defined_macros.append(
@@ -99,13 +112,10 @@ extensions = [
         "pyrsync.backends.cython._rsync",
         c_src,
         include_dirs=include_dirs,
-        # library_dirs=[r"F:\pyproject\pyrsync\dep\Debug"],
-        # libraries=libraries,
         define_macros=defined_macros,
         extra_objects=extra_objects,
     ),
 ]
-cffi_modules = ["pyrsync/backends/cffi/build.py:ffibuilder"]
 
 
 def get_dis():
@@ -148,9 +158,10 @@ if has_option("--use-cython"):
     )
 if has_option("--use-cffi"):
     print("building cffi")
-    setup_requires.append("cffi>=1.0.0")
-    install_requires.append("cffi>=1.0.0")
-    setup_kw["cffi_modules"] = cffi_modules
+    setup_requires.append("cffi>=2.0.0")
+    install_requires.append("cffi>=2.0.0")
+    builder = "build_from_lib" if use_lib else "build_from_source"
+    setup_kw["cffi_modules"] = ["pyrsync/backends/cffi/build.py:" + builder]
 
 
 def main():
@@ -179,17 +190,18 @@ def main():
             "Programming Language :: C",
             "Programming Language :: Cython",
             "Programming Language :: Python",
-            "Programming Language :: Python :: 3.8",
-            "Programming Language :: Python :: 3.9",
             "Programming Language :: Python :: 3.10",
             "Programming Language :: Python :: 3.11",
             "Programming Language :: Python :: 3.12",
             "Programming Language :: Python :: 3.13",
             "Programming Language :: Python :: 3.14",
+            "Programming Language :: Python :: 3.15",
+            "Programming Language :: Python :: Free Threading :: 3 - Stable",
             "Programming Language :: Python :: Implementation :: CPython",
             "Programming Language :: Python :: Implementation :: PyPy",
         ],
         include_package_data=True,
+        exclude_package_data={"": ["*.pyd", "*.dll", "*.so*", "*.dylib"]},
         zip_safe=False,
         cmdclass={"build_ext": build_ext_compiler_check},
         **setup_kw

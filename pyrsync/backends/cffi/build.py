@@ -2,10 +2,7 @@ import os
 
 from cffi import FFI
 
-ffibuilder = FFI()
-
-ffibuilder.cdef(
-    r"""
+cdef = r"""
 extern char const rs_librsync_version[];
 
 typedef uint8_t rs_byte_t;
@@ -711,13 +708,7 @@ typedef struct {
                        
 extern "Python" rs_result read_cb(void *opaque, rs_long_t pos, size_t *len_, void ** buf);
 """
-)
 
-c_src = []
-for root, dirs, files in os.walk("./dep/src"):
-    for file in files:
-        if file.endswith(".c") and "rdiff" not in file:
-            c_src.append(os.path.join(root, file))
 source = """
 #include <stdlib.h>
 #include <time.h>
@@ -725,13 +716,35 @@ source = """
 #include "librsync.h"
 #include "cbarg.h"
 """
-ffibuilder.set_source(
-    "pyrsync.backends.cffi._rsync",
-    source,
-    sources=c_src,
-    include_dirs=["./dep/src", "./dep/src/blake2", "./pyrsync/backends/cffi"],
-    define_macros=[("rsync_EXPORTS", None)],
-)
+
+
+def make_builder(**options):
+    builder = FFI()
+    builder.cdef(cdef)
+    # Changing the linkage must also invalidate CFFI's generated C file.
+    linkage = "embedded" if "sources" in options else "shared"
+    builder.set_source(
+        "pyrsync.backends.cffi._rsync",
+        "/* librsync linkage: %s */\n" % linkage + source,
+        include_dirs=["./dep/src", "./dep/src/blake2", "./pyrsync/backends/cffi"],
+        **options,
+    )
+    return builder
+
+
+def build_from_source():
+    sources = []
+    for root, dirs, files in os.walk("./dep/src"):
+        for file in files:
+            if file.endswith(".c") and "rdiff" not in file:
+                sources.append(os.path.join(root, file))
+    return make_builder(sources=sources, define_macros=[("rsync_EXPORTS", None)])
+
+
+def build_from_lib():
+    library_dir = "./dep/Release" if os.name == "nt" else "./dep"
+    return make_builder(library_dirs=[library_dir], libraries=["rsync"])
+
 
 if __name__ == "__main__":
-    ffibuilder.compile()
+    build_from_source().compile()
