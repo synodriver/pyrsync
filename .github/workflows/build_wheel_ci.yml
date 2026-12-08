@@ -5,7 +5,7 @@ on:
 
 jobs:
   build:
-    name: Build wheels on ${{ matrix.os }} (${{ matrix.linux-arch || 'all' }})
+    name: Build wheels on ${{ matrix.os }} (${{ matrix.windows-arch || matrix.linux-arch || 'all' }})
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
@@ -17,6 +17,14 @@ jobs:
           - os: ubuntu-22.04
             linux-arch: riscv64
           - os: windows-2025
+            windows-arch: AMD64
+            cmake-platform: x64
+          - os: windows-2025
+            windows-arch: x86
+            cmake-platform: Win32
+          - os: windows-2025
+            windows-arch: ARM64
+            cmake-platform: ARM64
           - os: macos-latest
             macos-arch: "arm64 universal2"
           - os: macos-15-intel
@@ -30,7 +38,11 @@ jobs:
         cmake --build . --config RELEASE &&
         cd .. &&
         pip install -r requirements.txt
-      CIBW_ARCHS_WINDOWS: "AMD64 x86 ARM64"
+      CIBW_ARCHS_WINDOWS: ${{ matrix.windows-arch || 'auto' }}
+      CIBW_BEFORE_ALL_WINDOWS: >-
+        cmake -S dep -B dep -A ${{ matrix.cmake-platform }} &&
+        cmake --build dep --config Release --target rsync
+      CIBW_BEFORE_BUILD_WINDOWS: python -m pip install -r requirements.txt
       CIBW_ARCHS_MACOS: ${{ matrix.macos-arch || 'auto' }}
       CIBW_ENVIRONMENT: USE-CYTHON="1" USE-CFFI="1" USE-LIB="1"
       CIBW_PROJECT_REQUIRES_PYTHON: ">=3.10"
@@ -54,5 +66,5 @@ jobs:
       run: python -m cibuildwheel --output-dir wheelhouse
     - uses: actions/upload-artifact@v7
       with:
-        name: cibw-wheels-${{ matrix.os }}-${{ strategy.job-index }}
+        name: cibw-wheels-${{ matrix.os }}-${{ matrix.windows-arch || strategy.job-index }}
         path: ./wheelhouse/*.whl
