@@ -23,8 +23,13 @@ jobs:
             macos-arch: x86_64
       fail-fast: false
     env:
-      CIBW_BEFORE_BUILD: pip install -r requirements.txt
       CIBW_ARCHS_LINUX: ${{ matrix.linux-arch || 'auto' }}
+      CIBW_BEFORE_BUILD: >
+        cd ./dep &&
+        cmake . &&
+        cmake --build . --config RELEASE &&
+        cd .. &&
+        pip install -r requirements.txt
       CIBW_ARCHS_WINDOWS: "AMD64 x86 ARM64"
       CIBW_ARCHS_MACOS: ${{ matrix.macos-arch || 'auto' }}
       CIBW_ENVIRONMENT: USE-CYTHON="1" USE-CFFI="1" USE-LIB="1"
